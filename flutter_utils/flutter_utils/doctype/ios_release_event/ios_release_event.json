@@ -1,0 +1,20 @@
+{
+ "doctype":"DocType","name":"iOS Release Event","module":"Flutter Utils","engine":"InnoDB",
+ "creation":"2026-12-06 00:00:00.000000","modified":"2026-12-06 00:00:00.000000",
+ "autoname":"field:event_key","field_order":["event_key","kind","apple_app","resource_id","source_sha","status","attempts","next_attempt","build_id","version_string","version_id","detail"],
+ "fields":[
+  {"fieldname":"event_key","label":"Event key","fieldtype":"Data","reqd":1,"unique":1},
+  {"fieldname":"kind","label":"Source","fieldtype":"Data","in_list_view":1},
+  {"fieldname":"apple_app","label":"Apple app ID","fieldtype":"Data"},
+  {"fieldname":"resource_id","label":"Run or store version ID","fieldtype":"Data"},
+  {"fieldname":"source_sha","label":"Production commit","fieldtype":"Data"},
+  {"fieldname":"status","label":"Status","fieldtype":"Data","in_list_view":1,"search_index":1},
+  {"fieldname":"attempts","label":"Attempts","fieldtype":"Int"},
+  {"fieldname":"next_attempt","label":"Retry after","fieldtype":"Datetime"},
+  {"fieldname":"build_id","label":"Apple build ID","fieldtype":"Data","search_index":1},
+  {"fieldname":"version_string","label":"Marketing version","fieldtype":"Data","in_list_view":1},
+  {"fieldname":"version_id","label":"Store version ID","fieldtype":"Data"},
+  {"fieldname":"detail","label":"Result","fieldtype":"Small Text"}
+ ],
+ "permissions":[{"role":"System Manager","read":1}]
+}

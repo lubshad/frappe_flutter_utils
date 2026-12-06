@@ -1,0 +1,26 @@
+{
+ "doctype": "DocType", "name": "iOS Release Settings", "module": "Flutter Utils",
+ "creation": "2026-12-06 00:00:00.000000", "modified": "2026-12-06 00:00:00.000000",
+ "issingle": 1, "engine": "InnoDB", "track_changes": 0,
+ "field_order": ["enabled","logical_app","apple_app","workflow","beta_group","repository","branch","countries","sync_available_version","credentials","issuer","kid","apple_key","github_token","cloud_token","store_secret","callback_token"],
+ "fields": [
+  {"fieldname":"enabled","label":"Enable release handoff","fieldtype":"Check","default":"0"},
+  {"fieldname":"logical_app","label":"Flutter Utils application identifier","fieldtype":"Data"},
+  {"fieldname":"apple_app","label":"Apple app ID","fieldtype":"Data"},
+  {"fieldname":"workflow","label":"Xcode Cloud production workflow ID","fieldtype":"Data"},
+  {"fieldname":"beta_group","label":"TestFlight group ID","fieldtype":"Data"},
+  {"fieldname":"repository","label":"GitHub repository (owner/name)","fieldtype":"Data"},
+  {"fieldname":"branch","label":"Production branch","fieldtype":"Data","default":"production"},
+  {"fieldname":"countries","label":"Required storefronts (ISO country codes, comma-separated)","fieldtype":"Data"},
+  {"fieldname":"sync_available_version","label":"Publish verified store version to Flutter Utils Settings","fieldtype":"Check","default":"0"},
+  {"fieldname":"credentials","label":"Credentials","fieldtype":"Section Break"},
+  {"fieldname":"issuer","label":"App Store Connect issuer ID","fieldtype":"Data"},
+  {"fieldname":"kid","label":"App Store Connect key ID","fieldtype":"Data"},
+  {"fieldname":"apple_key","label":"Apple read key (PEM, escaped newlines)","fieldtype":"Password"},
+  {"fieldname":"github_token","label":"GitHub workflow dispatch token","fieldtype":"Password"},
+  {"fieldname":"cloud_token","label":"Xcode Cloud endpoint token","fieldtype":"Password"},
+  {"fieldname":"store_secret","label":"App Store Connect webhook signing secret","fieldtype":"Password"},
+  {"fieldname":"callback_token","label":"GitHub callback token","fieldtype":"Password"}
+ ],
+ "permissions":[{"role":"System Manager","read":1,"write":1,"create":1}]
+}

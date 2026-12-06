@@ -1,0 +1,59 @@
+name: Submit existing iOS build
+on:
+  workflow_dispatch:
+    inputs:
+      cloud_run:
+        description: Xcode Cloud run ID
+        type: string
+        required: true
+      source_sha:
+        description: Promoted commit SHA
+        type: string
+        required: true
+      build_id:
+        description: Verified App Store Connect build resource ID
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ios-store-submission
+  cancel-in-progress: false
+jobs:
+  submit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Check release ref and commit
+        env:
+          RELEASE_BRANCH: ${{ vars.IOS_RELEASE_BRANCH }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          test -n "$RELEASE_BRANCH"
+          test "$GITHUB_REF" = "refs/heads/$RELEASE_BRANCH"
+          test "$GITHUB_SHA" = "$SOURCE_SHA"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install release client dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/release-client"
+          "$RUNNER_TEMP/release-client/bin/pip" install 'PyJWT[crypto]==2.13.0' 'requests==2.34.2'
+      - name: Prepare or submit matching build
+        env:
+          CLOUD_RUN: ${{ inputs.cloud_run }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          BUILD_ID: ${{ inputs.build_id }}
+          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          CLOUD_WORKFLOW_ID: ${{ vars.CLOUD_WORKFLOW_ID }}
+          BETA_GROUP_ID: ${{ vars.BETA_GROUP_ID }}
+          IOS_RELEASE_BRANCH: ${{ vars.IOS_RELEASE_BRANCH }}
+          IOS_AUTO_SUBMIT: ${{ vars.IOS_AUTO_SUBMIT }}
+          IOS_FIRST_RELEASE_VERSION: ${{ vars.IOS_FIRST_RELEASE_VERSION }}
+          RELEASE_CALLBACK: ${{ vars.RELEASE_CALLBACK }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          CALLBACK_TOKEN: ${{ secrets.CALLBACK_TOKEN }}
+        run: '"$RUNNER_TEMP/release-client/bin/python" .github/ios-release/submit.py'

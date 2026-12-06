@@ -83,6 +83,7 @@ scheduler_events = {
 	"cron": {
 		"* * * * *": ["flutter_utils.campaigns.worker.enqueue_due"],
 		"*/5 * * * *": [
+			"flutter_utils.ios_release.worker.enqueue_due",
 			"flutter_utils.verification.notifications.dispatch_due",
 			"flutter_utils.firebase_certificates.refresh_firebase_certificates",
 		]

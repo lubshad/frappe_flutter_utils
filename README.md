@@ -4,6 +4,8 @@ Flutter utility APIs for Frappe – exception handling and email/SMS OTP authent
 
 ## Features
 
+- [iOS release automation](docs/ios-release-automation.md): opt-in Xcode Cloud handoff, GitHub review submission and verified App Store version sync.
+
 Realtime transport authentication is documented in
 [Managed Device Realtime Authentication](docs/realtime-authentication.md).
 Managed sockets are disconnected server-side after device revocation commits;
