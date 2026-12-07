@@ -57,9 +57,10 @@ def file_query_conditions(user: str | None = None) -> str:
 	)
 
 
-def file_permission(doc: Any, ptype: str | None = None, user: str | None = None) -> bool | None:
+def file_permission(doc: Any, ptype: str | None = None, user: str | None = None) -> bool:
 	if doc.attached_to_doctype not in RECORD_DOCTYPES:
-		return None
+		# True leaves the decision to Frappe's other permission checks; None vetoes it.
+		return True
 	if (user or frappe.session.user) == "Guest":
 		return False
 	if ptype not in {None, "read", "select"}:

@@ -115,6 +115,13 @@ class TestVerificationIntegration(TestCase):
 			frappe.delete_doc("File", file.name, ignore_permissions=True)
 		self.assertTrue(frappe.get_doc("File", file.name).get_content())
 
+	def test_native_ordinary_file_uses_standard_permissions(self) -> None:
+		file = frappe.get_doc({"doctype": "File", "file_name": "banner.jpg", "is_private": 0})
+		file.set("__islocal", True)
+		file.set_user_and_timestamp()
+		self.assertTrue(file.has_permission("create"))
+		self.assertFalse(frappe.has_permission("File", "write", doc=file, user=self.other))
+
 	def test_native_review_and_evidence_revision(self) -> None:
 		doc = self._create()
 		frappe.set_user(self.reviewer)
