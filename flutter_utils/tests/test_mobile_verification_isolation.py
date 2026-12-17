@@ -2,7 +2,6 @@
 
 import inspect
 import unittest
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -22,7 +21,7 @@ class TestMobileVerificationIsolation(unittest.TestCase):
 		patchers = [
 			patch.object(auth, "frappe", self.frappe),
 			patch.object(auth, "_", side_effect=lambda message: message),
-			patch.object(auth, "get_flutter_utils_settings", return_value=SimpleNamespace(test_mode=True)),
+			patch.object(auth, "get_flutter_utils_settings", return_value=frappe._dict(test_mode=True)),
 			patch.object(
 				auth, "resolve_otp_context", return_value={"channel": "mobile", "recipient": self.number}
 			),

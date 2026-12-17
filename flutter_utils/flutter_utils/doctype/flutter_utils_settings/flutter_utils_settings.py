@@ -10,6 +10,7 @@ from flutter_utils.app_settings import (
 	compare_versions,
 	normalize_version,
 )
+from flutter_utils.whatsapp_otp import META_GATEWAY
 
 
 class FlutterUtilsSettings(Document):
@@ -69,6 +70,22 @@ class FlutterUtilsSettings(Document):
 		twilio_from_number: DF.Data | None
 	# end: auto-generated types
 
+	def onload(self) -> None:
+		installed = "whatsapp" in frappe.get_installed_apps()
+		self.set_onload("has_whatsapp", installed)
+		if not installed:
+			# A restored site can retain links to DocTypes that no longer exist.
+			# Clear only the form values; never switch to a different sender automatically.
+			self.enable_whatsapp_otp = 0
+			self.whatsapp_account = None
+			self.whatsapp_otp_template = None
+			if self.sms_gateway == META_GATEWAY:
+				self.sms_gateway = ""
+			return
+		# Existing Single records do not get defaults for newly added fields.
+		self.wa_account_type = "WA Account"
+		self.wa_template_type = "WA Template"
+
 	def validate(self) -> None:
 		if not self.maximum_logged_in_devices or self.maximum_logged_in_devices < 1:
 			frappe.throw(_("Maximum Logged-in Devices must be at least 1."))
@@ -90,20 +107,34 @@ class FlutterUtilsSettings(Document):
 		self._validate_firebase_settings()
 		self._validate_test_otp_accounts()
 
-		if not self.enable_mobile_otp or self.test_mode:
+		if (
+			self.get("enable_whatsapp_otp") or self.get("sms_gateway") == META_GATEWAY
+		) and "whatsapp" not in frappe.get_installed_apps():
+			frappe.throw(_("Install the WhatsApp app before enabling WhatsApp OTP."))
+
+		if not self.enable_mobile_otp:
 			return
 
-		if self.sms_gateway not in {"Twilio", "UltraMsg"}:
-			frappe.throw(_("Select a supported SMS gateway before enabling Mobile OTP."))
+		gateway = self.sms_gateway
+		if gateway == META_GATEWAY:
+			if not self.enable_whatsapp_otp:
+				frappe.throw(_("Enable WhatsApp OTP before selecting the Meta gateway."))
+			self._validate_whatsapp_otp()
+			return
+		if self.test_mode:
+			return
+
+		if gateway not in {"Twilio", "UltraMsg"}:
+			frappe.throw(_("Select a supported Mobile OTP Gateway."))
 
 		required_fields = {}
-		if self.sms_gateway == "Twilio":
+		if gateway == "Twilio":
 			required_fields = {
 				"twilio_account_sid": _("Twilio Account SID"),
 				"twilio_auth_token": _("Twilio Auth Token"),
 				"twilio_from_number": _("Twilio From Number"),
 			}
-		elif self.sms_gateway == "UltraMsg":
+		elif gateway == "UltraMsg":
 			required_fields = {
 				"ultramsg_instance_id": _("UltraMsg Instance ID"),
 				"ultramsg_token": _("UltraMsg Token"),
@@ -111,12 +142,34 @@ class FlutterUtilsSettings(Document):
 
 		for fieldname, label in required_fields.items():
 			value = (
-				self.get_password(fieldname)
+				self.get_password(fieldname, raise_exception=False)
 				if fieldname in {"twilio_auth_token", "ultramsg_token"}
 				else self.get(fieldname)
 			)
 			if not value:
 				frappe.throw(_("{0} is required when Mobile OTP is enabled.").format(label))
+
+	def _validate_whatsapp_otp(self) -> None:
+		if not self.whatsapp_account or not self.whatsapp_otp_template:
+			frappe.throw(_("Select a WhatsApp account and authentication template."))
+		account = frappe.get_doc("WA Account", self.whatsapp_account)
+		account.check_permission("read")
+		if account.disabled or account.status != "Active" or not account.get_password(
+			"access_token", raise_exception=False
+		):
+			frappe.throw(_("Select an active WhatsApp account with an access token."))
+		template = frappe.get_doc("WA Template", self.whatsapp_otp_template)
+		template.check_permission("read")
+		if (
+			template.whatsapp_account != account.name
+			or template.template_type != "Authentication"
+			or template.status != "Approved"
+		):
+			frappe.throw(_("Select an approved authentication template for this WhatsApp account."))
+		if int(self.otp_length) != 6 or int(self.otp_ttl_seconds) != 300:
+			frappe.throw(_("Set OTP Length to 6 and OTP TTL to 300 seconds for the five-minute template."))
+		if int(self.otp_resend_cooldown_seconds or 0) < 30:
+			frappe.throw(_("Set OTP Resend Cooldown to at least 30 seconds for WhatsApp."))
 
 	def _validate_test_otp_accounts(self) -> None:
 		from flutter_utils.api.auth import normalize_email, normalize_mobile_number
