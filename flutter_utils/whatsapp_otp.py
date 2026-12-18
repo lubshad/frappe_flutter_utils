@@ -19,7 +19,7 @@ def selected(settings: Any) -> bool:
 	return getattr(settings, "sms_gateway", None) == META_GATEWAY
 
 
-def _configuration(settings: Any) -> tuple[Any, Any]:
+def _active_configuration(settings: Any) -> tuple[Any, Any] | None:
 	if not (
 		selected(settings)
 		and settings.enable_mobile_otp
@@ -28,11 +28,19 @@ def _configuration(settings: Any) -> tuple[Any, Any]:
 		and settings.whatsapp_account
 		and settings.whatsapp_otp_template
 	):
-		frappe.throw(_("WhatsApp OTP is unavailable."))
+		return None
+	if not frappe.db.exists("WA Account", settings.whatsapp_account):
+		return None
 	account = frappe.get_doc("WA Account", settings.whatsapp_account)
-	template = frappe.get_doc("WA Template", settings.whatsapp_otp_template)
+	template = frappe.db.get_value(
+		"WA Template",
+		settings.whatsapp_otp_template,
+		["name", "whatsapp_account", "template_type", "status", "language", "template_name"],
+		as_dict=True,
+	)
 	if (
-		account.disabled
+		not template
+		or account.disabled
 		or account.status != "Active"
 		or not re.fullmatch(r"[0-9]+", account.phone_id or "")
 		or template.whatsapp_account != account.name
@@ -41,8 +49,19 @@ def _configuration(settings: Any) -> tuple[Any, Any]:
 		or not template.language
 		or not template.template_name
 	):
-		frappe.throw(_("Check the WhatsApp account and approved authentication template."))
+		return None
 	return account, template
+
+
+def available(settings: Any) -> bool:
+	return _active_configuration(settings) is not None
+
+
+def _configuration(settings: Any) -> tuple[Any, Any]:
+	config = _active_configuration(settings)
+	if not config:
+		frappe.throw(_("WhatsApp OTP is unavailable."))
+	return config
 
 
 def _log(account: str, ref: str, state: str, failed: bool = False) -> None:

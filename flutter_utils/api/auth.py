@@ -181,13 +181,25 @@ def send_otp(
 		payload["otp"] = otp
 		recipient_name = payload["full_name"]
 
+	account = ""
+	if test_entry and purpose in {"login", "reset_password"}:
+		account = user.name
+	elif purpose == "verify_mobile":
+		account = frappe.session.user
+	return _issue_challenge(settings, purpose, context, payload, recipient_name, test_entry, account)
+
+
+def _issue_challenge(
+	settings: Any,
+	purpose: str,
+	context: dict[str, str],
+	payload: dict[str, Any],
+	recipient_name: str | None,
+	test_entry: Any,
+	account: str,
+) -> dict[str, Any]:
 	if test_entry:
 		payload["otp"] = test_entry.static_otp
-		account = ""
-		if purpose in {"login", "reset_password"}:
-			account = user.name
-		elif purpose == "verify_mobile":
-			account = frappe.session.user
 		payload["test_otp_override"] = _test_otp_challenge_identity(
 			settings, test_entry, purpose, context, account
 		)
@@ -213,13 +225,13 @@ def send_otp(
 
 	if settings.test_mode:
 		record_otp_resend_cooldown(purpose, context["channel"], context["recipient"])
-		return build_otp_send_response(otp)
+		return build_otp_send_response(payload["otp"])
 
 	try:
 		deliver_otp(
 			channel=context["channel"],
 			recipient=context["recipient"],
-			otp=otp,
+			otp=payload["otp"],
 			context=purpose,
 			full_name=recipient_name,
 		)
@@ -261,48 +273,7 @@ def verify_otp(
 	settings = get_flutter_utils_settings()
 	test_entry = _get_test_otp_entry(settings, context)
 	require_otp_channel_available(settings, context, test_entry)
-	cache_key = build_otp_cache_key(purpose, context["channel"], context["recipient"])
-	raw = otp_get(cache_key)
-	data = json.loads(raw) if raw else None
-
-	whatsapp = bool(data and data.get("wa_id"))
-	if whatsapp:
-		data = whatsapp_otp.consume(cache_key, otp, settings)
-	elif not data or data.get("otp") != otp.strip():
-		frappe.throw(_("Invalid or expired OTP."))
-	elif (
-		context["channel"] == "mobile"
-		and whatsapp_otp.selected(settings)
-		and not settings.test_mode
-		and not data.get("test_otp_override")
-	):
-		frappe.throw(_("Invalid or expired OTP."))
-	if data.get("test_phone_login"):
-		otp_delete(cache_key)
-		frappe.throw(_("Invalid or expired OTP."))
-
-	if data.get("test_otp_override"):
-		account = ""
-		if purpose == "login":
-			account = validate_login_target(context).name
-		elif purpose == "reset_password":
-			account = validate_reset_password_target(context).name
-		elif purpose == "verify_mobile":
-			account = frappe.session.user
-		if (
-			not test_entry
-			or test_entry.static_otp != otp.strip()
-			or data["test_otp_override"]
-			!= _test_otp_challenge_identity(settings, test_entry, purpose, context, account)
-		):
-			otp_delete(cache_key)
-			frappe.throw(_("Invalid or expired OTP."))
-	elif not settings.get("test_mode") and not settings.get(f"enable_{context['channel']}_otp"):
-		otp_delete(cache_key)
-		frappe.throw(_("Invalid or expired OTP."))
-
-	if not whatsapp:
-		otp_delete(cache_key)
+	data = _consume_challenge(settings, purpose, context, otp, test_entry)
 
 	if purpose == "verify_mobile":
 		return {"verified": True, "mobile_no": context["recipient"]}
@@ -337,6 +308,99 @@ def verify_otp(
 	return issue_device_api_credentials(user, device_id, device_name)
 
 
+def _consume_challenge(
+	settings: Any,
+	purpose: str,
+	context: dict[str, str],
+	otp: str,
+	test_entry: Any,
+	account: str = "",
+) -> dict[str, Any]:
+	cache_key = build_otp_cache_key(purpose, context["channel"], context["recipient"])
+	raw = otp_get(cache_key)
+	data = json.loads(raw) if raw else None
+
+	whatsapp = bool(data and data.get("wa_id"))
+	if whatsapp:
+		data = whatsapp_otp.consume(cache_key, otp, settings)
+	elif not data or data.get("otp") != otp.strip():
+		frappe.throw(_("Invalid or expired OTP."))
+	elif (
+		context["channel"] == "mobile"
+		and whatsapp_otp.selected(settings)
+		and not settings.test_mode
+		and not data.get("test_otp_override")
+	):
+		frappe.throw(_("Invalid or expired OTP."))
+	if data.get("test_phone_login"):
+		otp_delete(cache_key)
+		frappe.throw(_("Invalid or expired OTP."))
+
+	if data.get("test_otp_override"):
+		if purpose == "login":
+			account = validate_login_target(context).name
+		elif purpose == "reset_password":
+			account = validate_reset_password_target(context).name
+		elif purpose == "verify_mobile":
+			account = frappe.session.user
+		if (
+			not test_entry
+			or test_entry.static_otp != otp.strip()
+			or data["test_otp_override"]
+			!= _test_otp_challenge_identity(settings, test_entry, purpose, context, account)
+		):
+			otp_delete(cache_key)
+			frappe.throw(_("Invalid or expired OTP."))
+	elif not settings.get("test_mode") and not settings.get(f"enable_{context['channel']}_otp"):
+		otp_delete(cache_key)
+		frappe.throw(_("Invalid or expired OTP."))
+
+	if not whatsapp:
+		if purpose.startswith("challenge:"):
+			# Compare and delete together so a concurrent check cannot redeem the same code.
+			if not frappe.cache.eval(
+				"if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0",
+				1,
+				_otp_cache_key(cache_key),
+				raw,
+			):
+				frappe.throw(_("Invalid or expired OTP."))
+		else:
+			otp_delete(cache_key)
+	return data
+
+
+def _mobile_challenge(mobile_no: str, scope: str, account: str) -> tuple[Any, str, dict[str, str], Any]:
+	if not scope.strip() or not account.strip():
+		raise ValueError("Mobile challenge scope and account are required.")
+	settings = get_flutter_utils_settings()
+	context = resolve_otp_context(channel="mobile", mobile_no=mobile_no)
+	entry = _get_test_otp_entry(settings, context)
+	require_otp_channel_available(settings, context, entry)
+	# Keep server-owned flows separate from public OTP purposes and from each other.
+	binding = hashlib.sha256(json.dumps([scope, account, bool(settings.test_mode)]).encode()).hexdigest()
+	return settings, f"challenge:{binding}", context, entry
+
+
+def issue_mobile_challenge(
+	mobile_no: str,
+	*,
+	scope: str,
+	account: str,
+	full_name: str | None = None,
+) -> dict[str, Any]:
+	"""Server-only. The caller owns eligibility; this function never signs a user in."""
+	settings, purpose, context, entry = _mobile_challenge(mobile_no, scope, account)
+	enforce_otp_resend_cooldown(purpose, "mobile", context["recipient"])
+	return _issue_challenge(settings, purpose, context, {"otp": generate_otp()}, full_name, entry, account)
+
+
+def consume_mobile_challenge(mobile_no: str, otp: str, *, scope: str, account: str) -> None:
+	"""Verify the caller's scoped challenge without changing account state."""
+	settings, purpose, context, entry = _mobile_challenge(mobile_no, scope, account)
+	_consume_challenge(settings, purpose, context, otp, entry, account)
+
+
 @frappe.whitelist(allow_guest=True)
 def send_login_otp(email: str) -> dict:
 	return send_otp(purpose="login", channel="email", email=email)
@@ -359,7 +423,7 @@ def verify_login_otp(
 	)
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def send_mobile_login_otp(mobile_no: str) -> dict:
 	return send_otp(purpose="login", channel="mobile", mobile_no=mobile_no)
 
@@ -403,7 +467,7 @@ def verify_signup_otp(
 	)
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def send_mobile_signup_otp(full_name: str, email: str, mobile_no: str) -> dict:
 	return send_otp(
 		purpose="signup",
@@ -782,14 +846,7 @@ def get_otp_auth_settings() -> dict[str, Any]:
 	# Only advertise live delivery routes. Test mode skips provider delivery.
 	live = settings.get("enable_mobile_otp") and not settings.get("test_mode")
 	channels = ["sms"] if live and settings.get("sms_gateway") == "Twilio" else []
-	if live and (
-		settings.get("sms_gateway") == "UltraMsg"
-		or (
-			whatsapp_otp.selected(settings)
-			and settings.enable_whatsapp_otp
-			and "whatsapp" in frappe.get_installed_apps()
-		)
-	):
+	if live and (settings.get("sms_gateway") == "UltraMsg" or whatsapp_otp.available(settings)):
 		channels = ["whatsapp"]
 	return {
 		"mobile_otp_enabled": bool(settings.get("enable_mobile_otp")),

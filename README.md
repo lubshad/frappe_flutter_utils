@@ -108,6 +108,13 @@ Legacy wrappers still exist for backward compatibility:
 - `send_mobile_signup_otp`
 - `verify_mobile_signup_otp`
 
+Use POST for `send_mobile_login_otp` and `send_mobile_signup_otp`. Delivery jobs start after commit.
+
+Server apps can call `issue_mobile_challenge(mobile_no, scope=..., account=...)` and
+`consume_mobile_challenge(mobile_no, otp, scope=..., account=...)` from `flutter_utils.api.auth`.
+Use a fixed app-specific scope and a server-resolved account ID. The caller must rate-limit requests,
+check eligibility, and authorize the action after verification. These helpers never issue credentials.
+
 ### Native Password + 2FA Login
 
 Configure **System Settings > Two Factor Authentication** and the applicable roles in Frappe.
