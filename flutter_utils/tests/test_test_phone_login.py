@@ -223,7 +223,88 @@ class TestTestPhoneLogin(TestCase):
 	def test_public_settings_do_not_expose_demo_configuration(self) -> None:
 		with patch.object(auth, "get_default_phone_region", return_value="IN"):
 			result = inspect.unwrap(auth.get_otp_auth_settings)()
-		self.assertEqual(set(result), {"otp_length", "otp_resend_cooldown_seconds", "otp_default_region"})
+		self.assertEqual(set(result), {
+			"otp_length", "otp_resend_cooldown_seconds", "otp_default_region",
+			"mobile_otp_enabled", "otp_delivery_channels", "default_otp_channel",
+		})
+
+	def test_public_channels_only_advertise_live_routes(self) -> None:
+		get_settings = inspect.unwrap(auth.get_otp_auth_settings)
+		self.settings.sms_gateway = "Twilio"
+		self.assertEqual(get_settings()["otp_delivery_channels"], ["sms"])
+		self.settings.update(test_mode=1, enable_whatsapp_otp=1)
+		self.assertEqual(get_settings()["otp_delivery_channels"], [])
+		self.assertIsNone(get_settings()["default_otp_channel"])
+		self.settings.update(test_mode=0, enable_mobile_otp=0)
+		self.assertEqual(get_settings()["otp_delivery_channels"], [])
+
+	def test_missing_whatsapp_hides_stale_configuration_without_changing_other_gateways(self) -> None:
+		with patch.object(frappe, "get_installed_apps", return_value=["flutter_utils"]):
+			for gateway in ("Twilio", "UltraMsg", "WhatsApp (Meta Cloud API)"):
+				with self.subTest(gateway=gateway):
+					doc = frappe._dict(
+						set_onload=Mock(), enable_whatsapp_otp=1, sms_gateway=gateway,
+						whatsapp_account="stale", whatsapp_otp_template="stale",
+					)
+					FlutterUtilsSettings.onload(doc)
+					doc.set_onload.assert_called_once_with("has_whatsapp", False)
+					self.assertFalse(doc.enable_whatsapp_otp)
+					self.assertIsNone(doc.whatsapp_account)
+					self.assertIsNone(doc.whatsapp_otp_template)
+					self.assertEqual(doc.sms_gateway, gateway if gateway in {"Twilio", "UltraMsg"} else "")
+
+	def test_gateway_selection_controls_validation_not_whatsapp_availability(self) -> None:
+		apps = self.stack.enter_context(patch.object(frappe, "get_installed_apps", return_value=[]))
+		self.settings.update(
+			maximum_logged_in_devices=1,
+			otp_ttl_seconds=300,
+			enable_whatsapp_otp=1,
+			sms_gateway="UltraMsg",
+			ultramsg_instance_id="example",
+			_validate_app_settings=Mock(),
+			_validate_firebase_settings=Mock(),
+			_validate_test_otp_accounts=Mock(),
+			_validate_whatsapp_otp=Mock(),
+		)
+		with self.assertRaises(frappe.ValidationError):
+			FlutterUtilsSettings.validate(self.settings)
+		self.settings.enable_whatsapp_otp = 0
+		FlutterUtilsSettings.validate(self.settings)
+		apps.return_value = ["whatsapp"]
+		self.settings.enable_whatsapp_otp = 1
+		FlutterUtilsSettings.validate(self.settings)
+		self.settings._validate_whatsapp_otp.assert_not_called()
+		self.settings.update(sms_gateway="WhatsApp (Meta Cloud API)", enable_whatsapp_otp=0)
+		with self.assertRaises(frappe.ValidationError):
+			FlutterUtilsSettings.validate(self.settings)
+		self.settings.update(enable_whatsapp_otp=1, test_mode=1)
+		FlutterUtilsSettings.validate(self.settings)
+		self.settings._validate_whatsapp_otp.assert_called_once()
+		self.settings.update(sms_gateway="Twilio", test_mode=0)
+		with self.assertRaises(frappe.ValidationError):
+			FlutterUtilsSettings.validate(self.settings)
+		self.settings.update(twilio_account_sid="example", twilio_from_number="+12025550123")
+		FlutterUtilsSettings.validate(self.settings)
+
+	def test_whatsapp_requires_matching_approved_template(self) -> None:
+		validate = FlutterUtilsSettings._validate_whatsapp_otp
+		self.settings.update(
+			test_mode=0, whatsapp_account="Test", whatsapp_otp_template="OTP",
+			otp_ttl_seconds=300, otp_resend_cooldown_seconds=30,
+		)
+		account = Mock(disabled=0, status="Active")
+		account.name = "Test"
+		template = Mock(whatsapp_account="Test", template_type="Authentication", status="Approved")
+		with (
+			patch.object(frappe, "get_doc", side_effect=lambda dt, name: account if dt == "WA Account" else template),
+		):
+			validate(self.settings)
+			for field, value in (("status", "Pending"), ("template_type", "Utility"), ("whatsapp_account", "Other")):
+				with patch.object(template, field, value), self.assertRaises(frappe.ValidationError):
+					validate(self.settings)
+			account.disabled = 1
+			with self.assertRaises(frappe.ValidationError):
+				validate(self.settings)
 
 	def test_settings_validation_normalizes_number_and_rejects_bad_configuration(self) -> None:
 		with patch.object(auth, "get_default_phone_region", return_value="IN"):

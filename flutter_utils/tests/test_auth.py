@@ -143,6 +143,7 @@ class TestVerifyMobileOtp(FrappeTestCase):
 
 	def test_verify_mobile_otp_returns_verified(self) -> None:
 		with (
+			patch.object(auth, "get_flutter_utils_settings", return_value=frappe._dict(test_mode=True)),
 			patch(
 				"flutter_utils.api.auth.resolve_otp_context",
 				return_value={"channel": "mobile", "recipient": "+919400797246"},
@@ -459,9 +460,9 @@ class TestNativePasswordLogin(TestCase):
 		token = next(value for value in range(100) if pyotp.HOTP(secret).at(value).startswith("0"))
 		values = {}
 		cache = Mock()
-		cache.pipeline.return_value.set.side_effect = lambda key, value, ttl: values.update({key: value})
-		cache.get.side_effect = values.get
-		cache.delete.side_effect = lambda key: values.pop(key, None)
+		cache.set_value.side_effect = lambda key, value, **kwargs: values.update({key: value})
+		cache.get_value.side_effect = lambda key, **kwargs: values.get(key)
+		cache.delete_value.side_effect = lambda key: values.pop(key, None)
 		self.manager.user = "user@example.com"
 		self.manager.force_user_to_reset_password.return_value = False
 		self.manager.fail.side_effect = frappe.AuthenticationError("Incorrect Verification code")
@@ -484,8 +485,8 @@ class TestNativePasswordLogin(TestCase):
 			otp = frappe.local.response.otp
 			self.assertEqual(len(otp), 6)
 			self.assertTrue(otp.startswith("0"))
-			cache.pipeline.return_value.set.assert_any_call("challenge_token", token, 300)
-			cache.pipeline.return_value.set.assert_any_call("challenge_pwd", "password", 300)
+			cache.set_value.assert_any_call("challenge_token", token, expires_in_sec=300)
+			cache.set_value.assert_any_call("challenge_pwd", "password", expires_in_sec=300)
 			wrong_otp = f"{(int(otp) + 1) % 1000000:06d}"
 			with self.assertRaises(frappe.AuthenticationError):
 				twofactor.confirm_otp_token(self.manager, otp=wrong_otp, tmp_id="challenge")

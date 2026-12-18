@@ -1,6 +1,6 @@
 import hashlib
 import json
-import random
+import secrets
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -15,6 +15,7 @@ from frappe.auth import LoginManager
 from frappe.email.doctype.email_account.email_account import EmailAccount
 from frappe.rate_limiter import rate_limit
 
+from flutter_utils import whatsapp_otp
 from flutter_utils.device_credentials import (
 	hash_device_id,
 	issue_device_api_credentials,
@@ -191,6 +192,14 @@ def send_otp(
 			settings, test_entry, purpose, context, account
 		)
 
+	if (
+		context["channel"] == "mobile"
+		and not test_entry
+		and not settings.test_mode
+		and whatsapp_otp.selected(settings)
+	):
+		return whatsapp_otp.queue_otp(settings, purpose, context["recipient"], payload)
+
 	cache_key = build_otp_cache_key(purpose, context["channel"], context["recipient"])
 	otp_set(
 		cache_key,
@@ -256,7 +265,17 @@ def verify_otp(
 	raw = otp_get(cache_key)
 	data = json.loads(raw) if raw else None
 
-	if not data or data.get("otp") != otp.strip():
+	whatsapp = bool(data and data.get("wa_id"))
+	if whatsapp:
+		data = whatsapp_otp.consume(cache_key, otp, settings)
+	elif not data or data.get("otp") != otp.strip():
+		frappe.throw(_("Invalid or expired OTP."))
+	elif (
+		context["channel"] == "mobile"
+		and whatsapp_otp.selected(settings)
+		and not settings.test_mode
+		and not data.get("test_otp_override")
+	):
 		frappe.throw(_("Invalid or expired OTP."))
 	if data.get("test_phone_login"):
 		otp_delete(cache_key)
@@ -282,7 +301,8 @@ def verify_otp(
 		otp_delete(cache_key)
 		frappe.throw(_("Invalid or expired OTP."))
 
-	otp_delete(cache_key)
+	if not whatsapp:
+		otp_delete(cache_key)
 
 	if purpose == "verify_mobile":
 		return {"verified": True, "mobile_no": context["recipient"]}
@@ -637,7 +657,7 @@ def generate_otp() -> str:
 		length = 4
 	min_val = 10 ** (length - 1)
 	max_val = (10**length) - 1
-	return str(random.randint(min_val, max_val))
+	return str(min_val + secrets.randbelow(max_val - min_val + 1))
 
 
 def _otp_cache_key(name: str) -> str:
@@ -753,13 +773,28 @@ def create_user(full_name: str, email: str, mobile_no: str | None = None) -> Any
 
 
 @frappe.whitelist(allow_guest=True)
-def get_otp_auth_settings() -> dict:
+def get_otp_auth_settings() -> dict[str, Any]:
 	"""
 	Returns public OTP settings for frontend configuration (e.g., login screens).
 	"""
 	settings = get_flutter_utils_settings()
 	default_region = get_default_phone_region(settings)
+	# Only advertise live delivery routes. Test mode skips provider delivery.
+	live = settings.get("enable_mobile_otp") and not settings.get("test_mode")
+	channels = ["sms"] if live and settings.get("sms_gateway") == "Twilio" else []
+	if live and (
+		settings.get("sms_gateway") == "UltraMsg"
+		or (
+			whatsapp_otp.selected(settings)
+			and settings.enable_whatsapp_otp
+			and "whatsapp" in frappe.get_installed_apps()
+		)
+	):
+		channels = ["whatsapp"]
 	return {
+		"mobile_otp_enabled": bool(settings.get("enable_mobile_otp")),
+		"otp_delivery_channels": channels,
+		"default_otp_channel": channels[0] if channels else None,
 		"otp_length": int(settings.otp_length or 4),
 		"otp_resend_cooldown_seconds": int(settings.otp_resend_cooldown_seconds or 30),
 		"otp_default_region": default_region,
@@ -1070,6 +1105,7 @@ def send_configured_test_message(
 	settings_name: str = "Flutter Utils Settings", channel: str | None = None, recipient: str | None = None
 ) -> dict:
 	settings = frappe.get_doc("Flutter Utils Settings", settings_name)
+	settings.check_permission("write")
 	test_channel = (channel or "").strip().lower()
 	message = "Flutter Utils integration test message."
 
@@ -1090,6 +1126,10 @@ def send_configured_test_message(
 		if not recipient:
 			frappe.throw(_("Test Mobile Number is required for mobile integration testing."))
 		normalized_mobile = normalize_mobile_number(recipient)
+		if whatsapp_otp.selected(settings):
+			return whatsapp_otp.queue_otp(
+				settings, "integration_test", normalized_mobile, {"otp": generate_otp()}
+			)
 		deliver_test_mobile_message(settings, normalized_mobile, message)
 		return {"message": _("Test mobile message sent successfully.")}
 
