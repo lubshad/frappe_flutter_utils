@@ -30,7 +30,7 @@ class FirebaseReactivationTests(FrappeTestCase):
 			patch("flutter_utils.firebase_auth.frappe.db.get_value", return_value=0),
 			patch(
 				"flutter_utils.firebase_auth.frappe.get_hooks",
-				return_value=["sync_dating.api.rejoin.reactivate_firebase_user"],
+				return_value=["example_app.auth.reactivate_user"],
 			),
 			patch(
 				"flutter_utils.firebase_auth.frappe.get_attr",
